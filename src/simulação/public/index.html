@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Acesso Wi-Fi 24h — Campismo</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            font-family: Arial, Helvetica, sans-serif;
+        }
+
+        body {
+            margin: 0;
+            background: #111827;
+            color: #f9fafb;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            padding: 16px;
+        }
+
+        .card {
+            background: #1f2937;
+            border: 1px solid #374151;
+            border-radius: 12px;
+            padding: 24px;
+            width: 100%;
+            max-width: 440px;
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.35);
+        }
+
+        h1 {
+            margin: 0 0 6px;
+            font-size: 20px;
+        }
+
+        p.sub {
+            margin: 0 0 18px;
+            color: #9ca3af;
+            font-size: 13px;
+        }
+
+        label {
+            display: block;
+            font-size: 13px;
+            margin-bottom: 4px;
+            color: #d1d5db;
+        }
+
+        input[type="text"],
+        input[type="email"],
+        input[type="tel"] {
+            width: 100%;
+            padding: 10px;
+            border-radius: 8px;
+            border: 1px solid #4b5563;
+            background: #111827;
+            color: #fff;
+            margin-bottom: 12px;
+            font-size: 14px;
+        }
+
+        .check {
+            display: flex;
+            gap: 8px;
+            align-items: flex-start;
+            font-size: 12px;
+            color: #d1d5db;
+            margin-bottom: 16px;
+        }
+
+        button {
+            width: 100%;
+            padding: 11px;
+            border: none;
+            border-radius: 8px;
+            font-weight: bold;
+            cursor: pointer;
+            font-size: 14px;
+            margin-bottom: 10px;
+        }
+
+        .btn-google {
+            background: #ffffff;
+            color: #111827;
+        }
+
+        .btn-facebook {
+            background: #1877f2;
+            color: #ffffff;
+        }
+
+        .btn-pagar {
+            background: #10b981;
+            color: #06281e;
+        }
+
+        .btn-simular {
+            background: #f59e0b;
+            color: #1f1300;
+            margin-top: 8px;
+        }
+
+        button:hover {
+            opacity: 0.92;
+        }
+
+        button:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+        }
+
+        .social-row {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 8px;
+            margin-bottom: 14px;
+        }
+
+        .social-row button {
+            margin-bottom: 0;
+            font-size: 13px;
+            padding: 10px;
+        }
+
+        .divider {
+            text-align: center;
+            font-size: 12px;
+            color: #9ca3af;
+            margin: 14px 0;
+        }
+
+        .dev-box {
+            margin-top: 18px;
+            padding-top: 14px;
+            border-top: 1px dashed #374151;
+        }
+
+        .dev-title {
+            font-size: 11px;
+            text-transform: uppercase;
+            color: #9ca3af;
+            margin-bottom: 8px;
+            letter-spacing: 0.5px;
+        }
+
+        .box-status {
+            background: #111827;
+            border: 1px solid #374151;
+            border-radius: 8px;
+            padding: 12px;
+            font-size: 12px;
+            white-space: pre-wrap;
+            word-break: break-word;
+            margin-top: 10px;
+            color: #e5e7eb;
+        }
+    </style>
+</head>
+
+<body>
+    <div class="card">
+        <h1>Wi-Fi Campismo — Passe 24h</h1>
+        <p class="sub">Entre com sua conta ou preencha seus dados para liberar o acesso por 24 horas.</p>
+
+        <div class="social-row">
+            <button type="button" id="btnGoogle" class="btn-google" onclick="entrarComSocial('google')">
+                Entrar com Google
+            </button>
+            <button type="button" id="btnFacebook" class="btn-facebook" onclick="entrarComSocial('facebook')">
+                Entrar com Facebook
+            </button>
+        </div>
+
+        <div class="divider">ou preencha manualmente</div>
+
+        <form id="formPedido" onsubmit="criarPedido(event)">
+            <label>Nome completo</label>
+            <input type="text" id="nome" placeholder="Ex.: Marcos Pereira" required />
+
+            <label>E-mail (preferência Gmail)</label>
+            <input type="email" id="email" placeholder="marcos@gmail.com" required />
+
+            <label>WhatsApp / Telefone</label>
+            <input type="tel" id="telefone" placeholder="(11) 99999-9999" />
+
+            <label class="check">
+                <input type="checkbox" id="aceiteMarketing" checked />
+                <span>Aceito receber novidades e promoções do camping por e-mail/WhatsApp.</span>
+            </label>
+
+            <button type="submit" class="btn-pagar">Continuar para Pagamento (24h)</button>
+        </form>
+
+        <div class="dev-box">
+            <div class="dev-title">Painel de Simulação (Testes Virtuais)</div>
+            <label>IP simulado do cliente</label>
+            <input type="text" id="ipTeste" value="10.20.4.15" />
+
+            <button id="btnSimularWebhook" class="btn-simular" style="display:none;" onclick="simularWebhookAprovado()">
+                Simular Pagamento Aprovado (Webhook → 24h)
+            </button>
+
+            <div id="saida" class="box-status">Aguardando ação...</div>
+        </div>
+    </div>
+
+    <script>
+        let ultimaReferencia = null;
+        let origemAtual = 'formulario';
+
+        function logTela(obj) {
+            document.getElementById('saida').textContent =
+                typeof obj === 'string' ? obj : JSON.stringify(obj, null, 2);
+        }
+
+        async function entrarComSocial(provedor) {
+            const btnGoogle = document.getElementById('btnGoogle');
+            const btnFacebook = document.getElementById('btnFacebook');
+            const ip = document.getElementById('ipTeste').value.trim();
+
+            btnGoogle.disabled = true;
+            btnFacebook.disabled = true;
+
+            try {
+                const resp = await fetch('/api/iniciar-login', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ ip })
+                });
+                const data = await resp.json();
+
+                if (!resp.ok || !data.ok) {
+                    logTela(data);
+                    return;
+                }
+
+                origemAtual = provedor;
+                logTela(
+                    `1) MikroTik liberou ${data.ip} por 1 minuto (login-temp).\n` +
+                    `2) Iniciando autenticação com ${provedor.toUpperCase()}...\n` +
+                    `(Na próxima etapa vamos conectar o OAuth real do ${provedor.toUpperCase()} aqui!)`
+                );
+            } catch (err) {
+                logTela('Erro ao liberar acesso temporário: ' + err.message);
+            } finally {
+                btnGoogle.disabled = false;
+                btnFacebook.disabled = false;
+            }
+        }
+
+        async function criarPedido(e) {
+            e.preventDefault();
+            const payload = {
+                nome: document.getElementById('nome').value.trim(),
+                email: document.getElementById('email').value.trim(),
+                telefone: document.getElementById('telefone').value.trim(),
+                aceite_marketing: document.getElementById('aceiteMarketing').checked,
+                origem_login: origemAtual,
+                ip_teste: document.getElementById('ipTeste').value.trim()
+            };
+
+            const resp = await fetch('/api/criar-pedido', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            const data = await resp.json();
+            if (data.referencia) {
+                ultimaReferencia = data.referencia;
+                document.getElementById('btnSimularWebhook').style.display = 'block';
+            }
+            logTela(data);
+        }
+
+        async function simularWebhookAprovado() {
+            if (!ultimaReferencia) return;
+            const resp = await fetch('/api/webhook/pagamento', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    referencia: ultimaReferencia,
+                    status: 'aprovado'
+                })
+            });
+            const data = await resp.json();
+            logTela(data);
+        }
+    </script>
+</body>
+
+</html>
