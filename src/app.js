@@ -1,14 +1,18 @@
 require("dotenv").config();
 const express = require("express");
 const path = require("path");
+const crypto = require("crypto");
 const db = require("./db");
-const { liberarTemporario1Min, liberar24Horas } = require("./mikrotik");
+const { liberar24Horas, removerAddressList, LISTA_24H } = require("./mikrotik");
 
 const app = express();
 app.use(express.json());
 app.use(express.static(path.join(__dirname, "public")));
 
-// Captura IP real (considerando proxy/túnel se houver)
+app.get("/", (req, res) => {
+  res.sendFile(path.join(__dirname, "simulação/public", "index.html"));
+});
+
 function obterIpCliente(req) {
   const forwarded = req.headers["x-forwarded-for"];
   if (forwarded) {
@@ -17,90 +21,115 @@ function obterIpCliente(req) {
   return (req.socket.remoteAddress || "").replace("::ffff:", "");
 }
 
-// Rota pra chamar o html
-app.get("/", (req, res) => {
-  res.sendFile(path.join(__dirname, "simulação/public", "index.html"));
-});
+// Hash de senha seguro com salt aleatório usando crypto nativo do Node
+function hashSenha(senha) {
+  const salt = crypto.randomBytes(16).toString("hex");
+  const derivado = crypto.scryptSync(senha, salt, 64).toString("hex");
+  return `${salt}:${derivado}`;
+}
 
-// 1. Rota para liberar 1 minuto ao iniciar login (ex.: Google / Facebook)
-app.post("/api/iniciar-login", async (req, res) => {
+function verificarSenha(senha, hashSalvo) {
+  if (!senha || !hashSalvo || !hashSalvo.includes(":")) return false;
+  const [salt, originalHex] = hashSalvo.split(":");
+  const derivadoBuf = crypto.scryptSync(senha, salt, 64);
+  const originalBuf = Buffer.from(originalHex, "hex");
+  if (derivadoBuf.length !== originalBuf.length) return false;
+  return crypto.timingSafeEqual(derivadoBuf, originalBuf);
+}
+
+// 1. Criar pedido (cadastra/atualiza cliente com senha criptografada)
+app.post("/api/criar-pedido", (req, res) => {
+  const {
+    nome,
+    email,
+    telefone,
+    senha,
+    origem_login,
+    aceite_marketing,
+    ip_teste,
+  } = req.body;
+  const ip = ip_teste || obterIpCliente(req);
+
+  if (!nome || !email || !senha || String(senha).length < 4) {
+    return res.status(400).json({
+      erro: "Nome, e-mail e senha (mínimo 4 caracteres) são obrigatórios.",
+    });
+  }
+
+  const nomeLimpo = String(nome).trim();
+  const emailLimpo = String(email).trim().toLowerCase();
+  const telefoneLimpo = telefone ? String(telefone).trim() : null;
+  const senhaHash = hashSenha(String(senha));
+  const referencia = `PED-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+  const valor = 15.0;
+
   try {
-    const ip = req.body.ip || obterIpCliente(req);
-    if (!ip) {
-      return res.status(400).json({ erro: "IP não identificado." });
+    const existente = db.raw
+      .prepare("SELECT id FROM clientes WHERE email = ?")
+      .get(emailLimpo);
+    let clienteId;
+
+    if (existente) {
+      clienteId = existente.id;
+      db.raw
+        .prepare(
+          `
+        UPDATE clientes
+        SET nome = ?, telefone = COALESCE(?, telefone), senha_hash = ?, aceite_marketing = ?
+        WHERE id = ?
+      `,
+        )
+        .run(
+          nomeLimpo,
+          telefoneLimpo,
+          senhaHash,
+          aceite_marketing ? 1 : 0,
+          clienteId,
+        );
+    } else {
+      const info = db.raw
+        .prepare(
+          `
+        INSERT INTO clientes (nome, email, telefone, senha_hash, origem_login, aceite_marketing)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `,
+        )
+        .run(
+          nomeLimpo,
+          emailLimpo,
+          telefoneLimpo,
+          senhaHash,
+          origem_login || "formulario",
+          aceite_marketing ? 1 : 0,
+        );
+      clienteId = info.lastInsertRowid;
     }
 
-    await liberarTemporario1Min(ip);
+    const infoPag = db.raw
+      .prepare(
+        `
+      INSERT INTO pagamentos (cliente_id, ip_cliente, valor, status, referencia_externa)
+      VALUES (?, ?, ?, 'pendente', ?)
+    `,
+      )
+      .run(clienteId, ip, valor, referencia);
+
     return res.json({
       ok: true,
+      pedido_id: infoPag.lastInsertRowid,
+      referencia,
       ip,
-      mensagem: "Acesso temporário de 1 minuto liberado para concluir o login.",
+      valor,
+      status: "pendente",
     });
   } catch (err) {
     console.error(err);
-    return res
-      .status(500)
-      .json({ erro: "Falha ao liberar acesso temporário." });
+    return res.status(500).json({ erro: "Erro ao criar pedido." });
   }
 });
 
-// 2. Rota para salvar dados do cliente e gerar pedido de 24h
-app.post("/api/criar-pedido", (req, res) => {
-  const { nome, email, telefone, origem_login, aceite_marketing, ip_teste } =
-    req.body;
-  const ip = ip_teste || obterIpCliente(req);
-
-  if (!nome || !email) {
-    return res.status(400).json({ erro: "Nome e e-mail são obrigatórios." });
-  }
-
-  const emailLimpo = String(email).trim().toLowerCase();
-  const telefoneLimpo = telefone ? String(telefone).trim() : null;
-  const referencia = `PED-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
-  const valor = 15.0; // Exemplo de valor para 24h
-
-  db.run(
-    `INSERT INTO clientes (nome, email, telefone, origem_login, aceite_marketing) VALUES (?, ?, ?, ?, ?)`,
-    [
-      nome.trim(),
-      emailLimpo,
-      telefoneLimpo,
-      origem_login || "formulario",
-      aceite_marketing ? 1 : 0,
-    ],
-    function (err) {
-      if (err) {
-        console.error(err);
-        return res.status(500).json({ erro: "Erro ao salvar cliente." });
-      }
-
-      const clienteId = this.lastID;
-
-      db.run(
-        `INSERT INTO pagamentos (cliente_id, ip_cliente, valor, status, referencia_externa) VALUES (?, ?, ?, 'pendente', ?)`,
-        [clienteId, ip, valor, referencia],
-        function (errPag) {
-          if (errPag) {
-            console.error(errPag);
-            return res.status(500).json({ erro: "Erro ao criar pedido." });
-          }
-
-          return res.json({
-            ok: true,
-            pedido_id: this.lastID,
-            referencia,
-            ip,
-            valor,
-            status: "pendente",
-          });
-        },
-      );
-    },
-  );
-});
-
-// 3. Webhook de confirmação de pagamento (no teste virtual você pode chamar essa rota via curl/Postman/Thunder Client)
-app.post("/api/webhook/pagamento", (req, res) => {
+// 2. Webhook de pagamento aprovado -> marca 24h e libera no MikroTik (timeout 1d)
+app.post("/api/webhook/pagamento", async (req, res) => {
   const { referencia, status } = req.body;
 
   if (!referencia) {
@@ -111,67 +140,161 @@ app.post("/api/webhook/pagamento", (req, res) => {
     return res.json({ ok: true, ignorado: true, status });
   }
 
-  db.get(
-    `SELECT * FROM pagamentos WHERE referencia_externa = ?`,
-    [referencia],
-    async (err, pedido) => {
-      if (err) {
-        console.error(err);
-        return res.status(500).json({ erro: "Erro ao consultar pedido." });
-      }
-      if (!pedido) {
-        return res.status(404).json({ erro: "Pedido não encontrado." });
-      }
-      if (pedido.status === "pago") {
-        return res.json({
-          ok: true,
-          mensagem: "Pedido já havia sido processado (idempotente).",
-        });
-      }
+  const pedido = db.raw
+    .prepare("SELECT * FROM pagamentos WHERE referencia_externa = ?")
+    .get(referencia);
+  if (!pedido) {
+    return res.status(404).json({ erro: "Pedido não encontrado." });
+  }
 
-      try {
-        await liberar24Horas(pedido.ip_cliente);
+  if (pedido.status === "pago") {
+    return res.json({
+      ok: true,
+      mensagem: "Pedido já havia sido processado (idempotente).",
+    });
+  }
 
-        db.run(
-          `UPDATE pagamentos SET status = 'pago', pago_em = CURRENT_TIMESTAMP WHERE id = ?`,
-          [pedido.id],
-          (errUpd) => {
-            if (errUpd) {
-              console.error(errUpd);
-              return res
-                .status(500)
-                .json({ erro: "Erro ao atualizar status do pedido." });
-            }
+  try {
+    await liberar24Horas(pedido.ip_cliente, "1d");
 
-            return res.json({
-              ok: true,
-              mensagem: `IP ${pedido.ip_cliente} liberado por 24h!`,
-              referencia,
-            });
-          },
-        );
-      } catch (mikroErr) {
-        console.error(mikroErr);
-        return res.status(500).json({ erro: "Falha ao liberar no MikroTik." });
-      }
-    },
-  );
+    db.raw
+      .prepare(
+        `
+      UPDATE pagamentos
+      SET status = 'pago',
+          ip_ativo = ?,
+          ativo_em = CURRENT_TIMESTAMP,
+          pago_em = CURRENT_TIMESTAMP,
+          expira_em = DATETIME('now', '+24 hours')
+      WHERE id = ?
+    `,
+      )
+      .run(pedido.ip_cliente, pedido.id);
+
+    return res.json({
+      ok: true,
+      mensagem: `IP ${pedido.ip_cliente} liberado por 24h (timeout 1d no MikroTik)!`,
+      referencia,
+    });
+  } catch (mikroErr) {
+    console.error(mikroErr);
+    return res.status(500).json({ erro: "Falha ao liberar no MikroTik." });
+  }
 });
 
-// 4. Rota rápida para listar cadastros e pagamentos durante os testes
+// 3. "Já tenho cadastro": confere email + senha, checa pagamento 24h, migra IP removendo o antigo e aplica tempo restante
+app.post("/api/login-cadastro", async (req, res) => {
+  const { email, senha, ip_teste } = req.body;
+  const ipNovo = ip_teste || obterIpCliente(req);
+
+  if (!email || !senha) {
+    return res.status(400).json({ erro: "Informe e-mail e senha." });
+  }
+
+  const emailLimpo = String(email).trim().toLowerCase();
+  const cliente = db.raw
+    .prepare("SELECT * FROM clientes WHERE email = ?")
+    .get(emailLimpo);
+
+  if (!cliente || !verificarSenha(String(senha), cliente.senha_hash)) {
+    return res.status(401).json({ erro: "E-mail ou senha inválidos." });
+  }
+
+  // Busca último pagamento pago ainda dentro de 24h
+  const pagamentoValido = db.raw
+    .prepare(
+      `
+    SELECT * FROM pagamentos
+    WHERE cliente_id = ?
+      AND status = 'pago'
+      AND expira_em IS NOT NULL
+      AND DATETIME(expira_em) > DATETIME('now')
+    ORDER BY id DESC
+    LIMIT 1
+  `,
+    )
+    .get(cliente.id);
+
+  if (!pagamentoValido) {
+    return res.status(403).json({
+      ok: false,
+      pagamento_valido: false,
+      mensagem:
+        "Você não possui um passe de 24h ativo no momento. Gere um novo pagamento para liberar.",
+    });
+  }
+
+  const expiraMs = new Date(
+    pagamentoValido.expira_em.replace(" ", "T") + "Z",
+  ).getTime();
+  const segundosRestantes = Math.floor((expiraMs - Date.now()) / 1000);
+
+  if (Number.isNaN(expiraMs) || segundosRestantes <= 0) {
+    return res.status(403).json({
+      ok: false,
+      pagamento_valido: false,
+      mensagem:
+        "Seu passe de 24h expirou. Gere um novo pagamento para liberar.",
+    });
+  }
+
+  const timeoutRestante = `${segundosRestantes}s`;
+  const horasRestantes = Number((segundosRestantes / 3600).toFixed(2));
+
+  try {
+    const ipAntigo = pagamentoValido.ip_ativo;
+    let removeuIpAntigo = false;
+
+    if (ipAntigo && ipAntigo !== ipNovo) {
+      await removerAddressList(ipAntigo, LISTA_24H);
+      removeuIpAntigo = true;
+    }
+
+    await liberar24Horas(ipNovo, timeoutRestante);
+
+    db.raw
+      .prepare(
+        `
+      UPDATE pagamentos
+      SET ip_ativo = ?, ativo_em = CURRENT_TIMESTAMP
+      WHERE id = ?
+    `,
+      )
+      .run(ipNovo, pagamentoValido.id);
+
+    return res.json({
+      ok: true,
+      pagamento_valido: true,
+      ip_removido: removeuIpAntigo ? ipAntigo : null,
+      ip_liberado: ipNovo,
+      timeout_mikrotik: timeoutRestante,
+      horas_restantes: horasRestantes,
+      expira_em: pagamentoValido.expira_em,
+      mensagem: removeuIpAntigo
+        ? `Acesso migrado! IP antigo ${ipAntigo} removido e novo IP ${ipNovo} liberado com timeout de ${timeoutRestante} (~${horasRestantes}h restantes).`
+        : `Login confirmado! IP ${ipNovo} liberado na lista de 24h com timeout de ${timeoutRestante} (~${horasRestantes}h restantes).`,
+    });
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ erro: "Erro ao atualizar IP no MikroTik." });
+  }
+});
+
+// 4. Rota rápida para conferir dados gravados nos testes
 app.get("/api/debug/resumo", (req, res) => {
-  db.all(
-    `SELECT p.id, p.referencia_externa, p.ip_cliente, p.valor, p.status, p.criado_em, p.pago_em,
-            c.nome, c.email, c.telefone, c.origem_login, c.aceite_marketing
-     FROM pagamentos p
-     JOIN clientes c ON c.id = p.cliente_id
-     ORDER BY p.id DESC`,
-    [],
-    (err, rows) => {
-      if (err) return res.status(500).json({ erro: err.message });
-      return res.json(rows);
-    },
-  );
+  const rows = db.raw
+    .prepare(
+      `
+    SELECT p.id, p.referencia_externa, p.ip_cliente, p.ip_ativo, p.ativo_em,
+           p.valor, p.status, p.criado_em, p.pago_em, p.expira_em,
+           c.nome, c.email, c.telefone, c.aceite_marketing
+    FROM pagamentos p
+    JOIN clientes c ON c.id = p.cliente_id
+    ORDER BY p.id DESC
+  `,
+    )
+    .all();
+  return res.json(rows);
 });
 
 const PORT = process.env.PORT || 3000;

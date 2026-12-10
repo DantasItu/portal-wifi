@@ -27,3 +27,4 @@ dist-ssr
 notas.jsx
 .env
 .env.example
+campismo.db

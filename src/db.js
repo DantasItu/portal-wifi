@@ -8,8 +8,9 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS clientes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     nome TEXT NOT NULL,
-    email TEXT NOT NULL,
+    email TEXT NOT NULL UNIQUE,
     telefone TEXT,
+    senha_hash TEXT,
     origem_login TEXT DEFAULT 'formulario',
     aceite_marketing INTEGER DEFAULT 0,
     criado_em DATETIME DEFAULT CURRENT_TIMESTAMP
@@ -19,16 +20,31 @@ db.exec(`
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     cliente_id INTEGER NOT NULL,
     ip_cliente TEXT NOT NULL,
+    ip_ativo TEXT,
+    ativo_em DATETIME,
     valor REAL NOT NULL,
     status TEXT DEFAULT 'pendente',
     referencia_externa TEXT UNIQUE,
     criado_em DATETIME DEFAULT CURRENT_TIMESTAMP,
     pago_em DATETIME,
+    expira_em DATETIME,
     FOREIGN KEY (cliente_id) REFERENCES clientes(id)
   );
 `);
 
-// Pequeno adaptador para manter db.run / db.get / db.all funcionando igual no app.js
+// Garante colunas novas mesmo se o banco já existia antes
+function garantirColuna(tabela, coluna, definicao) {
+  const cols = db.prepare(`PRAGMA table_info(${tabela})`).all();
+  if (!cols.some((c) => c.name === coluna)) {
+    db.exec(`ALTER TABLE ${tabela} ADD COLUMN ${coluna} ${definicao}`);
+  }
+}
+
+garantirColuna("clientes", "senha_hash", "TEXT");
+garantirColuna("pagamentos", "ip_ativo", "TEXT");
+garantirColuna("pagamentos", "ativo_em", "DATETIME");
+garantirColuna("pagamentos", "expira_em", "DATETIME");
+
 module.exports = {
   run(sql, params = [], cb) {
     try {
@@ -56,4 +72,5 @@ module.exports = {
       cb(err);
     }
   },
+  raw: db,
 };

@@ -52,7 +52,8 @@
 
         input[type="text"],
         input[type="email"],
-        input[type="tel"] {
+        input[type="tel"],
+        input[type="password"] {
             width: 100%;
             padding: 10px;
             border-radius: 8px;
@@ -83,19 +84,19 @@
             margin-bottom: 10px;
         }
 
-        .btn-google {
-            background: #ffffff;
-            color: #111827;
-        }
-
-        .btn-facebook {
-            background: #1877f2;
-            color: #ffffff;
-        }
-
         .btn-pagar {
             background: #10b981;
             color: #06281e;
+        }
+
+        .btn-ja-tenho {
+            background: #374151;
+            color: #f9fafb;
+        }
+
+        .btn-login {
+            background: #3b82f6;
+            color: #ffffff;
         }
 
         .btn-simular {
@@ -106,31 +107,6 @@
 
         button:hover {
             opacity: 0.92;
-        }
-
-        button:disabled {
-            opacity: 0.6;
-            cursor: not-allowed;
-        }
-
-        .social-row {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 8px;
-            margin-bottom: 14px;
-        }
-
-        .social-row button {
-            margin-bottom: 0;
-            font-size: 13px;
-            padding: 10px;
-        }
-
-        .divider {
-            text-align: center;
-            font-size: 12px;
-            color: #9ca3af;
-            margin: 14px 0;
         }
 
         .dev-box {
@@ -164,19 +140,13 @@
 <body>
     <div class="card">
         <h1>Wi-Fi Campismo — Passe 24h</h1>
-        <p class="sub">Entre com sua conta ou preencha seus dados para liberar o acesso por 24 horas.</p>
+        <p class="sub">Cadastre-se para pagar 24h ou entre com seu cadastro existente.</p>
 
-        <div class="social-row">
-            <button type="button" id="btnGoogle" class="btn-google" onclick="entrarComSocial('google')">
-                Entrar com Google
-            </button>
-            <button type="button" id="btnFacebook" class="btn-facebook" onclick="entrarComSocial('facebook')">
-                Entrar com Facebook
-            </button>
-        </div>
+        <button type="button" class="btn-ja-tenho" onclick="alternarModo()">
+            Já tenho cadastro (verificar passe de 24h)
+        </button>
 
-        <div class="divider">ou preencha manualmente</div>
-
+        <!-- Modo 1: Novo cadastro + gerar pagamento -->
         <form id="formPedido" onsubmit="criarPedido(event)">
             <label>Nome completo</label>
             <input type="text" id="nome" placeholder="Ex.: Marcos Pereira" required />
@@ -187,6 +157,9 @@
             <label>WhatsApp / Telefone</label>
             <input type="tel" id="telefone" placeholder="(11) 99999-9999" />
 
+            <label>Crie uma senha (mín. 4 caracteres)</label>
+            <input type="password" id="senhaCadastro" placeholder="Sua senha" minlength="4" required />
+
             <label class="check">
                 <input type="checkbox" id="aceiteMarketing" checked />
                 <span>Aceito receber novidades e promoções do camping por e-mail/WhatsApp.</span>
@@ -195,12 +168,24 @@
             <button type="submit" class="btn-pagar">Continuar para Pagamento (24h)</button>
         </form>
 
+        <!-- Modo 2: Já tenho cadastro -->
+        <form id="formLogin" style="display:none;" onsubmit="fazerLoginCadastro(event)">
+            <label>E-mail cadastrado</label>
+            <input type="email" id="emailLogin" placeholder="marcos@gmail.com" required />
+
+            <label>Senha</label>
+            <input type="password" id="senhaLogin" placeholder="Sua senha" required />
+
+            <button type="submit" class="btn-login">Verificar Pagamento e Liberar IP</button>
+        </form>
+
         <div class="dev-box">
             <div class="dev-title">Painel de Simulação (Testes Virtuais)</div>
             <label>IP simulado do cliente</label>
             <input type="text" id="ipTeste" value="10.20.4.15" />
 
-            <button id="btnSimularWebhook" class="btn-simular" style="display:none;" onclick="simularWebhookAprovado()">
+            <button id="btnSimularWebhook" type="button" class="btn-simular" style="display:none;"
+                onclick="simularWebhookAprovado()">
                 Simular Pagamento Aprovado (Webhook → 24h)
             </button>
 
@@ -210,46 +195,20 @@
 
     <script>
         let ultimaReferencia = null;
-        let origemAtual = 'formulario';
+        let modoLogin = false;
 
         function logTela(obj) {
             document.getElementById('saida').textContent =
                 typeof obj === 'string' ? obj : JSON.stringify(obj, null, 2);
         }
 
-        async function entrarComSocial(provedor) {
-            const btnGoogle = document.getElementById('btnGoogle');
-            const btnFacebook = document.getElementById('btnFacebook');
-            const ip = document.getElementById('ipTeste').value.trim();
-
-            btnGoogle.disabled = true;
-            btnFacebook.disabled = true;
-
-            try {
-                const resp = await fetch('/api/iniciar-login', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ ip })
-                });
-                const data = await resp.json();
-
-                if (!resp.ok || !data.ok) {
-                    logTela(data);
-                    return;
-                }
-
-                origemAtual = provedor;
-                logTela(
-                    `1) MikroTik liberou ${data.ip} por 1 minuto (login-temp).\n` +
-                    `2) Iniciando autenticação com ${provedor.toUpperCase()}...\n` +
-                    `(Na próxima etapa vamos conectar o OAuth real do ${provedor.toUpperCase()} aqui!)`
-                );
-            } catch (err) {
-                logTela('Erro ao liberar acesso temporário: ' + err.message);
-            } finally {
-                btnGoogle.disabled = false;
-                btnFacebook.disabled = false;
-            }
+        function alternarModo() {
+            modoLogin = !modoLogin;
+            document.getElementById('formPedido').style.display = modoLogin ? 'none' : 'block';
+            document.getElementById('formLogin').style.display = modoLogin ? 'block' : 'none';
+            document.querySelector('.btn-ja-tenho').textContent = modoLogin
+                ? 'Voltar para novo cadastro / pagamento'
+                : 'Já tenho cadastro (verificar passe de 24h)';
         }
 
         async function criarPedido(e) {
@@ -258,8 +217,9 @@
                 nome: document.getElementById('nome').value.trim(),
                 email: document.getElementById('email').value.trim(),
                 telefone: document.getElementById('telefone').value.trim(),
+                senha: document.getElementById('senhaCadastro').value,
                 aceite_marketing: document.getElementById('aceiteMarketing').checked,
-                origem_login: origemAtual,
+                origem_login: 'formulario',
                 ip_teste: document.getElementById('ipTeste').value.trim()
             };
 
@@ -285,6 +245,23 @@
                     referencia: ultimaReferencia,
                     status: 'aprovado'
                 })
+            });
+            const data = await resp.json();
+            logTela(data);
+        }
+
+        async function fazerLoginCadastro(e) {
+            e.preventDefault();
+            const payload = {
+                email: document.getElementById('emailLogin').value.trim(),
+                senha: document.getElementById('senhaLogin').value,
+                ip_teste: document.getElementById('ipTeste').value.trim()
+            };
+
+            const resp = await fetch('/api/login-cadastro', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
             });
             const data = await resp.json();
             logTela(data);

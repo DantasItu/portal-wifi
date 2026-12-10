@@ -2,9 +2,9 @@ const { RouterOSAPI } = require("node-routeros");
 
 const MOCK = process.env.MIKROTIK_MOCK === "true";
 const LISTA_TEMP = process.env.LISTA_LOGIN_TEMP || "login-temp";
-const LISTA_24H = process.env.LISTA_LIBERADI_24H || "liberado-24h";
+const LISTA_24H = process.env.LISTA_LIBERADO_24H || "liberado-24h";
 
-async function executarComandoRouterOs(fn) {
+async function executarComandoRouterOS(fn) {
   if (MOCK) return null;
 
   const conn = new RouterOSAPI({
@@ -31,7 +31,7 @@ async function adicionarAddressList(ip, listName, timeout) {
     return { simulated: true, ip, listName, timeout };
   }
 
-  return executarComandoRouterOs(async (conn) => {
+  return executarComandoRouterOS(async (conn) => {
     return conn.write("/ip/firewall/address-list/add", [
       `=address=${ip}`,
       `=list=${listName}`,
@@ -48,7 +48,8 @@ async function removerAddressList(ip, listName) {
     );
     return { simulated: true, ip, listName };
   }
-  return executarComandoRouterOs(async (conn) => {
+
+  return executarComandoRouterOS(async (conn) => {
     const items = await conn.write("/ip/firewall/address-list/print", [
       `?address=${ip}`,
       `?list=${listName}`,
@@ -69,13 +70,15 @@ async function liberarTemporario1Min(ip) {
   return adicionarAddressList(ip, LISTA_TEMP, "00:01:00");
 }
 
-async function liberar24Horas(ip) {
+async function liberar24Horas(ip, timeout = "1d") {
   await removerAddressList(ip, LISTA_TEMP);
-  return adicionarAddressList(ip, LISTA_24H, "1d");
+  return adicionarAddressList(ip, LISTA_24H, timeout);
 }
 
 module.exports = {
   liberarTemporario1Min,
   liberar24Horas,
   removerAddressList,
+  LISTA_TEMP,
+  LISTA_24H,
 };
