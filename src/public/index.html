@@ -49,9 +49,9 @@
         </form>
 
         <div class="dev-box">
-            <div class="dev-title">Simulação de Rede (Testes)</div>
-            <label>IP simulado do cliente</label>
-            <input type="text" id="ipTeste" value="10.20.4.15" />
+            <div class="dev-title">Simulação de Rede (Opcional)</div>
+            <label>Forçar IP (deixe vazio para usar o IP real)</label>
+            <input type="text" id="ipTeste" placeholder="Ex.: 10.20.4.15 (opcional)" />
             <div id="saida" class="box-status">Aguardando ação...</div>
         </div>
     </div>
@@ -73,41 +73,89 @@
                 : "Já tenho cadastro (verificar passe de 24h)";
         }
 
+        function obterIpForcado() {
+            const inputIp = document.getElementById("ipTeste");
+            const digitado = inputIp ? inputIp.value.trim() : "";
+            if (digitado) return digitado;
+
+            const params = new URLSearchParams(window.location.search);
+            const daQuery = (params.get("ip") || "").trim();
+            if (daQuery && !daQuery.startsWith("$(")) {
+                return daQuery;
+            }
+            return "";
+        }
+
         async function criarPedido(e) {
             e.preventDefault();
-            const payload = {
-                nome: document.getElementById("nome").value.trim(),
-                email: document.getElementById("email").value.trim(),
-                telefone: document.getElementById("telefone").value.trim(),
-                senha: document.getElementById("senhaCadastro").value,
-                aceite_marketing: document.getElementById("aceiteMarketing").checked,
-                origem_login: "formulario",
-                ip_teste: document.getElementById("ipTeste").value.trim()
-            };
-
-            const resp = await fetch("/api/criar-pedido", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(payload)
-            });
-            const data = await resp.json();
-
-            if (!resp.ok || !data.ok) {
-                logTela(data);
-                return;
+            const btnSubmit = e.target.querySelector('button[type="submit"]');
+            const textoOriginal = btnSubmit ? btnSubmit.textContent : "";
+            if (btnSubmit) {
+                btnSubmit.disabled = true;
+                btnSubmit.textContent = "Verificando passe / gerando Pix...";
             }
 
-            sessionStorage.setItem("pedidoAtual", JSON.stringify(data));
-            window.location.href = "/pagamento.html";
+            try {
+                const payload = {
+                    nome: document.getElementById("nome").value.trim(),
+                    email: document.getElementById("email").value.trim(),
+                    telefone: document.getElementById("telefone").value.trim(),
+                    senha: document.getElementById("senhaCadastro").value,
+                    aceite_marketing: document.getElementById("aceiteMarketing").checked,
+                    origem_login: "formulario"
+                };
+
+                const ipForcado = obterIpForcado();
+                if (ipForcado) {
+                    payload.ip_teste = ipForcado;
+                }
+
+                const resp = await fetch("/api/criar-pedido", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(payload)
+                });
+                const data = await resp.json();
+
+                if (!resp.ok || !data.ok) {
+                    logTela(data);
+                    return;
+                }
+
+                if (data.ja_ativo) {
+                    sessionStorage.setItem("acessoLiberado", JSON.stringify({
+                        ip_liberado: data.ip,
+                        timeout_mikrotik: data.timeout_mikrotik || (data.segundos_restantes ? `${data.segundos_restantes}s` : "1d"),
+                        expira_em: data.expira_em,
+                        mensagem: data.mensagem || "Você já possui um passe de 24h ativo!"
+                    }));
+                    window.location.href = "/liberado.html";
+                    return;
+                }
+
+                sessionStorage.setItem("pedidoAtual", JSON.stringify(data));
+                window.location.href = "/pagamento.html";
+            } catch (err) {
+                logTela("Erro ao processar solicitação: " + err.message);
+            } finally {
+                if (btnSubmit) {
+                    btnSubmit.disabled = false;
+                    btnSubmit.textContent = textoOriginal;
+                }
+            }
         }
 
         async function fazerLoginCadastro(e) {
             e.preventDefault();
             const payload = {
                 email: document.getElementById("emailLogin").value.trim(),
-                senha: document.getElementById("senhaLogin").value,
-                ip_teste: document.getElementById("ipTeste").value.trim()
+                senha: document.getElementById("senhaLogin").value
             };
+
+            const ipForcado = obterIpForcado();
+            if (ipForcado) {
+                payload.ip_teste = ipForcado;
+            }
 
             const resp = await fetch("/api/login-cadastro", {
                 method: "POST",

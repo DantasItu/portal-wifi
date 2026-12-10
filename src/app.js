@@ -72,12 +72,52 @@ function obterBaseUrl(req) {
   return `${req.protocol}://${req.get("host")}`.replace(/\/$/, "");
 }
 
-function obterIpCliente(req) {
-  const forwarded = req.headers["x-forwarded-for"];
-  if (forwarded) {
-    return forwarded.split(",")[0].trim().replace("::ffff:", "");
+function normalizarIp(valor) {
+  if (!valor) return "";
+  let ip = String(valor).trim();
+  if (ip.startsWith("::ffff:")) {
+    ip = ip.replace("::ffff:", "");
   }
-  return (req.socket.remoteAddress || "").replace("::ffff:", "");
+  if (/^\d+\.\d+\.\d+\.\d+:\d+$/.test(ip)) {
+    ip = ip.split(":")[0];
+  }
+  return ip;
+}
+
+function ipValido(ip) {
+  const ipv4Regex =
+    /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
+  const ipv6Regex = /^[0-9a-fA-F:]+$/;
+  return ipv4Regex.test(ip) || (ip.includes(":") && ipv6Regex.test(ip));
+}
+
+function obterIpCliente(req) {
+  const candidatos = [
+    req.headers["cf-connecting-ip"],
+    req.headers["x-real-ip"],
+    req.headers["x-forwarded-for"]
+      ? String(req.headers["x-forwarded-for"]).split(",")[0]
+      : "",
+    req.socket?.remoteAddress,
+  ];
+
+  for (const bruto of candidatos) {
+    const limpo = normalizarIp(bruto);
+    if (ipValido(limpo)) {
+      return limpo === "::1" ? "127.0.0.1" : limpo;
+    }
+  }
+
+  return "0.0.0.0";
+}
+
+function resolverIpRequisicao(req, ipInformado) {
+  const permitirTeste = process.env.ALLOW_IP_TESTE === "true";
+  const ipSimulado = normalizarIp(ipInformado);
+  if (permitirTeste && ipSimulado && ipValido(ipSimulado)) {
+    return ipSimulado;
+  }
+  return obterIpCliente(req);
 }
 
 function hashSenha(senha) {
@@ -101,6 +141,12 @@ function textoIgualSeguro(a, b) {
   const bufB = Buffer.from(b);
   if (bufA.length !== bufB.length) return false;
   return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function parseSqliteUtcMs(dataStr) {
+  if (!dataStr) return NaN;
+  const iso = String(dataStr).trim().replace(" ", "T");
+  return new Date(iso.endsWith("Z") ? iso : `${iso}Z`).getTime();
 }
 
 let ultimoIpTeste = null;
@@ -152,7 +198,7 @@ async function confirmarPagamentoELiberar(referencia) {
   };
 }
 
-// 1. Criar pedido + gerar Pix via SDK Mercado Pago
+// 1. Criar pedido (com filtro de passe 24h ativo) + gerar Pix via SDK Mercado Pago
 app.post("/api/criar-pedido", async (req, res) => {
   const {
     nome,
@@ -163,7 +209,7 @@ app.post("/api/criar-pedido", async (req, res) => {
     aceite_marketing,
     ip_teste,
   } = req.body;
-  const ip = ip_teste || obterIpCliente(req);
+  const ip = resolverIpRequisicao(req, ip_teste);
 
   if (!nome || !email || !senha || String(senha).length < 4) {
     return res.status(400).json({
@@ -175,7 +221,6 @@ app.post("/api/criar-pedido", async (req, res) => {
   const emailLimpo = String(email).trim().toLowerCase();
   const telefoneLimpo = telefone ? String(telefone).trim() : null;
   const senhaHash = hashSenha(String(senha));
-  const referencia = `PED-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
   const valor = Number(process.env.VALOR_PASSE_24H || 15.0);
 
   try {
@@ -186,6 +231,85 @@ app.post("/api/criar-pedido", async (req, res) => {
 
     if (existente) {
       clienteId = existente.id;
+
+      // Filtro: se o cliente já tem um passe de 24h pago e válido, não gera nova cobrança
+      const passeAtivo = db.raw
+        .prepare(
+          `
+          SELECT * FROM pagamentos
+          WHERE cliente_id = ?
+            AND status = 'pago'
+            AND expira_em IS NOT NULL
+            AND DATETIME(expira_em) > DATETIME('now')
+          ORDER BY id DESC
+          LIMIT 1
+        `,
+        )
+        .get(clienteId);
+
+      if (passeAtivo) {
+        const expiraMs = parseSqliteUtcMs(passeAtivo.expira_em);
+        const segundosRestantes = Math.floor((expiraMs - Date.now()) / 1000);
+
+        if (!Number.isNaN(expiraMs) && segundosRestantes > 0) {
+          db.raw
+            .prepare(
+              `
+              UPDATE clientes
+              SET nome = ?, telefone = COALESCE(?, telefone), aceite_marketing = ?
+              WHERE id = ?
+            `,
+            )
+            .run(
+              nomeLimpo,
+              telefoneLimpo,
+              aceite_marketing ? 1 : 0,
+              clienteId,
+            );
+
+          const ipAntigo = passeAtivo.ip_ativo;
+          let removeuIpAntigo = false;
+
+          if (ipAntigo && ipAntigo !== ip) {
+            await removerAddressList(ipAntigo, LISTA_24H);
+            removeuIpAntigo = true;
+          }
+
+          await liberar24Horas(ip, `${segundosRestantes}s`);
+
+          db.raw
+            .prepare(
+              `
+              UPDATE pagamentos
+              SET ip_ativo = ?, ativo_em = CURRENT_TIMESTAMP
+              WHERE id = ?
+            `,
+            )
+            .run(ip, passeAtivo.id);
+
+          const horasRestantes = Number((segundosRestantes / 3600).toFixed(2));
+
+          return res.json({
+            ok: true,
+            ja_ativo: true,
+            status: "pago",
+            referencia: passeAtivo.referencia_externa,
+            ip,
+            ip_removido: removeuIpAntigo ? ipAntigo : null,
+            valor: passeAtivo.valor,
+            nome: nomeLimpo,
+            email: emailLimpo,
+            expira_em: passeAtivo.expira_em,
+            segundos_restantes: segundosRestantes,
+            horas_restantes: horasRestantes,
+            timeout_mikrotik: `${segundosRestantes}s`,
+            mensagem: removeuIpAntigo
+              ? `Você já possui um passe ativo (~${horasRestantes}h restantes). IP antigo ${ipAntigo} removido e IP ${ip} liberado sem gerar nova cobrança.`
+              : `Você já possui um passe ativo (~${horasRestantes}h restantes). IP ${ip} liberado sem gerar nova cobrança.`,
+          });
+        }
+      }
+
       db.raw
         .prepare(
           `
@@ -219,6 +343,8 @@ app.post("/api/criar-pedido", async (req, res) => {
         );
       clienteId = info.lastInsertRowid;
     }
+
+    const referencia = `PED-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
 
     const infoPag = db.raw
       .prepare(
@@ -278,6 +404,7 @@ app.post("/api/criar-pedido", async (req, res) => {
 
     return res.json({
       ok: true,
+      ja_ativo: false,
       pedido_id: infoPag.lastInsertRowid,
       referencia,
       ip,
@@ -486,7 +613,7 @@ app.get("/api/pedidos/:referencia/status", async (req, res) => {
 // 6. "Já tenho cadastro" (ou usuário de teste do .env)
 app.post("/api/login-cadastro", async (req, res) => {
   const { email, senha, ip_teste } = req.body;
-  const ipNovo = ip_teste || obterIpCliente(req);
+  const ipNovo = resolverIpRequisicao(req, ip_teste);
 
   if (!email || !senha) {
     return res.status(400).json({ erro: "Informe e-mail e senha." });
@@ -568,9 +695,7 @@ app.post("/api/login-cadastro", async (req, res) => {
     });
   }
 
-  const expiraMs = new Date(
-    pagamentoValido.expira_em.replace(" ", "T") + "Z",
-  ).getTime();
+  const expiraMs = parseSqliteUtcMs(pagamentoValido.expira_em);
   const segundosRestantes = Math.floor((expiraMs - Date.now()) / 1000);
 
   if (Number.isNaN(expiraMs) || segundosRestantes <= 0) {
