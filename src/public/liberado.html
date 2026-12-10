@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Acesso Liberado — Wi-Fi 24h</title>
+    <link rel="stylesheet" href="/styles.css" />
+</head>
+
+<body>
+    <div class="card">
+        <span class="badge-ok">ACESSO LIBERADO</span>
+        <h1>Internet 24h Ativa!</h1>
+        <p class="sub">Seu IP foi liberado na rede do camping. Você já pode navegar normalmente.</p>
+
+        <div id="detalhesAcesso" class="info-resumo">Carregando informações do acesso...</div>
+
+        <button type="button" class="btn-ja-tenho" onclick="window.location.href='/'">
+            Voltar para a tela inicial
+        </button>
+    </div>
+
+    <script>
+        const raw = sessionStorage.getItem("acessoLiberado");
+        const info = raw ? JSON.parse(raw) : null;
+
+        if (!info) {
+            document.getElementById("detalhesAcesso").textContent =
+                "Acesso liberado na lista de 24h.";
+        } else {
+            document.getElementById("detalhesAcesso").innerHTML =
+                `<strong>IP liberado:</strong> ${info.ip_liberado || "-"}<br>` +
+                `<strong>Timeout MikroTik:</strong> ${info.timeout_mikrotik || "1d"}<br>` +
+                (info.expira_em ? `<strong>Expira em (UTC):</strong> ${info.expira_em}<br>` : "") +
+                `<strong>Status:</strong> ${info.mensagem || "Liberado"}`;
+        }
+    </script>
+</body>
+
+</html>

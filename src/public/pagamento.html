@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Pagamento — Wi-Fi 24h</title>
+    <link rel="stylesheet" href="/styles.css" />
+</head>
+
+<body>
+    <div class="card">
+        <h1>Pagamento — Passe 24h</h1>
+        <p class="sub">Pague via Pix ou gere o link para cartão de crédito / carteira digital.</p>
+
+        <div id="resumoPedido" class="info-resumo">Carregando pedido...</div>
+
+        <!-- QR Code Pix + Copia e Cola -->
+        <div class="pix-box">
+            <div id="containerQr" class="qr-placeholder">
+                <span>QR CODE PIX</span>
+                <small id="qrValor">R$ 15,00</small>
+            </div>
+            <label>Pix Copia e Cola</label>
+            <textarea id="codigoPix" class="pix-code" rows="3" readonly></textarea>
+            <button type="button" class="btn-copiar" onclick="copiarPix()">
+                Copiar código Pix
+            </button>
+        </div>
+
+        <!-- Link de pagamento: Cartão de crédito no app do banco ou carteira digital -->
+        <h2>Cartão de crédito ou carteira digital</h2>
+        <p class="sub" style="margin-bottom: 10px;">
+            Gere um link do Mercado Pago para pagar com cartão de crédito ou carteira digital.
+        </p>
+        <button type="button" id="btnGerarLink" class="btn-link-pgto" onclick="gerarLinkPagamento()">
+            Gerar link de pagamento (Cartão / Carteira Digital)
+        </button>
+        <div id="areaLinkPagamento" class="link-box" style="display:none;"></div>
+
+        <div class="dev-box">
+            <div class="dev-title">Simulação / Status</div>
+            <button type="button" class="btn-simular" onclick="simularWebhookAprovado()">
+                Simular Pagamento Aprovado (Webhook → 24h)
+            </button>
+            <button type="button" class="btn-ja-tenho" onclick="window.location.href='/'">
+                Voltar ao início
+            </button>
+            <div id="saida" class="box-status">Aguardando pagamento...</div>
+        </div>
+    </div>
+
+    <script>
+        const pedidoRaw = sessionStorage.getItem("pedidoAtual");
+        const pedido = pedidoRaw ? JSON.parse(pedidoRaw) : null;
+
+        function logTela(obj) {
+            document.getElementById("saida").textContent =
+                typeof obj === "string" ? obj : JSON.stringify(obj, null, 2);
+        }
+
+        if (!pedido || !pedido.referencia) {
+            document.getElementById("resumoPedido").textContent =
+                "Nenhum pedido encontrado. Volte à tela inicial para gerar um pedido.";
+        } else {
+            const valorFmt = Number(pedido.valor || 15).toLocaleString("pt-BR", {
+                style: "currency",
+                currency: "BRL"
+            });
+            document.getElementById("qrValor").textContent = valorFmt;
+            document.getElementById("resumoPedido").innerHTML =
+                `<strong>Pedido:</strong> ${pedido.referencia}<br>` +
+                `<strong>IP do aparelho:</strong> ${pedido.ip}<br>` +
+                `<strong>Valor:</strong> ${valorFmt}`;
+
+            if (pedido.pix && pedido.pix.qr_code) {
+                document.getElementById("codigoPix").value = pedido.pix.qr_code;
+                if (pedido.pix.qr_code_base64) {
+                    const boxQr = document.getElementById("containerQr");
+                    boxQr.style.padding = "6px";
+                    boxQr.innerHTML = `<img src="data:image/png;base64,${pedido.pix.qr_code_base64}" alt="QR Code Pix" style="width:100%;height:100%;object-fit:contain;border-radius:6px;" />`;
+                }
+                logTela("Pix gerado via Mercado Pago! Aguardando confirmação...");
+            } else {
+                document.getElementById("codigoPix").value = "";
+                logTela(
+                    "O Mercado Pago não retornou o QR Code Pix.\n" +
+                    "Motivo/Aviso: " + (pedido.aviso_mp || "Verifique se app.js foi reiniciado e se MP_ACCESS_TOKEN está no .env.")
+                );
+            }
+
+            // Verifica automaticamente a cada 4 segundos se o pagamento foi aprovado
+            setInterval(verificarStatusAutomatico, 4000);
+        }
+
+        async function verificarStatusAutomatico() {
+            if (!pedido || !pedido.referencia) return;
+            try {
+                const resp = await fetch(`/api/pedidos/${encodeURIComponent(pedido.referencia)}/status`);
+                const data = await resp.json();
+                if (resp.ok && data.status === "pago") {
+                    sessionStorage.setItem(
+                        "acessoLiberado",
+                        JSON.stringify({
+                            ip_liberado: data.ip_liberado || pedido.ip,
+                            timeout_mikrotik: "1d",
+                            expira_em: data.expira_em,
+                            mensagem: data.mensagem || "Pagamento aprovado! Acesso de 24h liberado."
+                        })
+                    );
+                    window.location.href = "/liberado.html";
+                }
+            } catch {
+                // Ignora oscilação momentânea de rede
+            }
+        }
+
+        async function copiarPix() {
+            const textarea = document.getElementById("codigoPix");
+            if (!textarea.value) {
+                logTela("Nenhum código Pix disponível para copiar.");
+                return;
+            }
+            textarea.select();
+            try {
+                await navigator.clipboard.writeText(textarea.value);
+                logTela("Código Pix copia-e-cola copiado para a área de transferência!");
+            } catch {
+                document.execCommand("copy");
+                logTela("Código Pix selecionado/copiado.");
+            }
+        }
+
+        async function gerarLinkPagamento() {
+            if (!pedido || !pedido.referencia) return;
+            const btn = document.getElementById("btnGerarLink");
+            btn.disabled = true;
+            btn.textContent = "Gerando link...";
+
+            try {
+                const resp = await fetch("/api/criar-link-pagamento", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ referencia: pedido.referencia })
+                });
+                const data = await resp.json();
+
+                if (!resp.ok || !data.ok) {
+                    logTela(data);
+                    return;
+                }
+
+                const area = document.getElementById("areaLinkPagamento");
+                area.style.display = "block";
+                area.innerHTML =
+                    `<strong>Link de pagamento pronto:</strong><br>` +
+                    `<a href="${data.url}" target="_blank" rel="noopener" style="color:#93c5fd;">Abrir Checkout Mercado Pago (Cartão / Carteira)</a>`;
+                logTela("Link gerado! Clique no link acima para abrir o pagamento.");
+            } catch (err) {
+                logTela("Erro ao gerar link: " + err.message);
+            } finally {
+                btn.disabled = false;
+                btn.textContent = "Gerar link de pagamento (Cartão / Carteira Digital)";
+            }
+        }
+
+        async function simularWebhookAprovado() {
+            if (!pedido || !pedido.referencia) return;
+            const resp = await fetch("/api/webhook/pagamento", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    referencia: pedido.referencia,
+                    status: "aprovado"
+                })
+            });
+            const data = await resp.json();
+            logTela(data);
+
+            if (resp.ok && data.ok) {
+                sessionStorage.setItem(
+                    "acessoLiberado",
+                    JSON.stringify({
+                        ip_liberado: pedido.ip,
+                        timeout_mikrotik: "1d",
+                        mensagem: data.mensagem
+                    })
+                );
+                setTimeout(() => {
+                    window.location.href = "/liberado.html";
+                }, 700);
+            }
+        }
+    </script>
+</body>
+
+</html>

@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Acesso Wi-Fi 24h — Campismo</title>
+    <link rel="stylesheet" href="/styles.css" />
+</head>
+
+<body>
+    <div class="card">
+        <h1>Wi-Fi Campismo — Passe 24h</h1>
+        <p class="sub">Cadastre-se para ir ao pagamento de 24h ou entre com seu cadastro existente.</p>
+
+        <button type="button" class="btn-ja-tenho" onclick="alternarModo()">
+            Já tenho cadastro (verificar passe de 24h)
+        </button>
+
+        <form id="formPedido" onsubmit="criarPedido(event)">
+            <label>Nome completo</label>
+            <input type="text" id="nome" placeholder="Ex.: Marcos Pereira" required />
+
+            <label>E-mail (preferência Gmail)</label>
+            <input type="email" id="email" placeholder="marcos@gmail.com" required />
+
+            <label>WhatsApp / Telefone</label>
+            <input type="tel" id="telefone" placeholder="(11) 99999-9999" />
+
+            <label>Crie uma senha (mín. 4 caracteres)</label>
+            <input type="password" id="senhaCadastro" placeholder="Sua senha" minlength="4" required />
+
+            <label class="check">
+                <input type="checkbox" id="aceiteMarketing" checked />
+                <span>Aceito receber novidades e promoções do camping por e-mail/WhatsApp.</span>
+            </label>
+
+            <button type="submit" class="btn-pagar">Ir para o Pagamento (24h)</button>
+        </form>
+
+        <form id="formLogin" style="display:none;" onsubmit="fazerLoginCadastro(event)">
+            <label>E-mail cadastrado</label>
+            <input type="email" id="emailLogin" placeholder="marcos@gmail.com" required />
+
+            <label>Senha</label>
+            <input type="password" id="senhaLogin" placeholder="Sua senha" required />
+
+            <button type="submit" class="btn-login">Verificar Pagamento e Liberar IP</button>
+        </form>
+
+        <div class="dev-box">
+            <div class="dev-title">Simulação de Rede (Testes)</div>
+            <label>IP simulado do cliente</label>
+            <input type="text" id="ipTeste" value="10.20.4.15" />
+            <div id="saida" class="box-status">Aguardando ação...</div>
+        </div>
+    </div>
+
+    <script>
+        let modoLogin = false;
+
+        function logTela(obj) {
+            document.getElementById("saida").textContent =
+                typeof obj === "string" ? obj : JSON.stringify(obj, null, 2);
+        }
+
+        function alternarModo() {
+            modoLogin = !modoLogin;
+            document.getElementById("formPedido").style.display = modoLogin ? "none" : "block";
+            document.getElementById("formLogin").style.display = modoLogin ? "block" : "none";
+            document.querySelector(".btn-ja-tenho").textContent = modoLogin
+                ? "Voltar para novo cadastro / pagamento"
+                : "Já tenho cadastro (verificar passe de 24h)";
+        }
+
+        async function criarPedido(e) {
+            e.preventDefault();
+            const payload = {
+                nome: document.getElementById("nome").value.trim(),
+                email: document.getElementById("email").value.trim(),
+                telefone: document.getElementById("telefone").value.trim(),
+                senha: document.getElementById("senhaCadastro").value,
+                aceite_marketing: document.getElementById("aceiteMarketing").checked,
+                origem_login: "formulario",
+                ip_teste: document.getElementById("ipTeste").value.trim()
+            };
+
+            const resp = await fetch("/api/criar-pedido", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload)
+            });
+            const data = await resp.json();
+
+            if (!resp.ok || !data.ok) {
+                logTela(data);
+                return;
+            }
+
+            sessionStorage.setItem("pedidoAtual", JSON.stringify(data));
+            window.location.href = "/pagamento.html";
+        }
+
+        async function fazerLoginCadastro(e) {
+            e.preventDefault();
+            const payload = {
+                email: document.getElementById("emailLogin").value.trim(),
+                senha: document.getElementById("senhaLogin").value,
+                ip_teste: document.getElementById("ipTeste").value.trim()
+            };
+
+            const resp = await fetch("/api/login-cadastro", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload)
+            });
+            const data = await resp.json();
+
+            if (resp.ok && data.ok) {
+                sessionStorage.setItem("acessoLiberado", JSON.stringify(data));
+                window.location.href = "/liberado.html";
+                return;
+            }
+
+            logTela(data);
+        }
+    </script>
+</body>
+
+</html>
