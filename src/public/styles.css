@@ -14,6 +14,13 @@ body {
     padding: 16px;
 }
 
+.cabecalho {
+    display: flex;
+    flex-flow: column;
+    align-items: center;
+    justify-content: center;
+}
+
 .card {
     background: #1f2937;
     border: 1px solid #374151;
@@ -93,6 +100,11 @@ button:hover {
     opacity: 0.92;
 }
 
+button:disabled {
+    opacity: 0.65;
+    cursor: not-allowed;
+}
+
 .btn-pagar {
     background: #10b981;
     color: #06281e;
@@ -116,12 +128,6 @@ button:hover {
 .btn-link-pgto {
     background: #6366f1;
     color: #ffffff;
-}
-
-.btn-simular {
-    background: #f59e0b;
-    color: #1f1300;
-    margin-top: 6px;
 }
 
 .pix-box {
@@ -184,20 +190,6 @@ button:hover {
     line-height: 1.5;
 }
 
-.dev-box {
-    margin-top: 18px;
-    padding-top: 14px;
-    border-top: 1px dashed #374151;
-}
-
-.dev-title {
-    font-size: 11px;
-    text-transform: uppercase;
-    color: #9ca3af;
-    margin-bottom: 8px;
-    letter-spacing: 0.5px;
-}
-
 .box-status {
     background: #111827;
     border: 1px solid #374151;
@@ -208,6 +200,17 @@ button:hover {
     word-break: break-word;
     margin-top: 10px;
     color: #e5e7eb;
+}
+
+.alerta-erro {
+    background: rgba(239, 68, 68, 0.16);
+    border: 1px solid #ef4444;
+    color: #fecaca;
+    border-radius: 8px;
+    padding: 10px 12px;
+    font-size: 13px;
+    margin-bottom: 12px;
+    line-height: 1.4;
 }
 
 .badge-ok {

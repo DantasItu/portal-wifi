@@ -10,19 +10,29 @@
 
 <body>
     <div class="card">
-        <h1>Wi-Fi Campismo — Passe 24h</h1>
-        <p class="sub">Cadastre-se para ir ao pagamento de 24h ou entre com seu cadastro existente.</p>
-
+        <div class="cabecalho">
+            <h1>Wi-Fi — Passe 24h</h1>
+            <p class="sub">Cadastre-se e realize o pagamento para adquirir seu acesso de 24h ou entre com seu cadastro
+                ativo.</p>
+        </div>
         <button type="button" class="btn-ja-tenho" onclick="alternarModo()">
-            Já tenho cadastro (verificar passe de 24h)
+            Já tenho cadastro
         </button>
+
+        <div id="alertaErro" class="alerta-erro" style="display:none;"></div>
+
+        <div id="boxRenovarPasse" style="display:none; margin-bottom: 12px;">
+            <button type="button" id="btnGerarNovoPagamento" class="btn-pagar" onclick="gerarNovoPagamentoLogin()">
+                Gerar novo pagamento
+            </button>
+        </div>
 
         <form id="formPedido" onsubmit="criarPedido(event)">
             <label>Nome completo</label>
             <input type="text" id="nome" placeholder="Ex.: Marcos Pereira" required />
 
-            <label>E-mail (preferência Gmail)</label>
-            <input type="email" id="email" placeholder="marcos@gmail.com" required />
+            <label>E-mail</label>
+            <input type="email" id="email" placeholder="seuemail@gmail.com" required />
 
             <label>WhatsApp / Telefone</label>
             <input type="tel" id="telefone" placeholder="(11) 99999-9999" />
@@ -30,42 +40,49 @@
             <label>Crie uma senha (mín. 4 caracteres)</label>
             <input type="password" id="senhaCadastro" placeholder="Sua senha" minlength="4" required />
 
+            <label>Confirmar senha</label>
+            <input type="password" id="confirmarSenhaCadastro" placeholder="Digite a senha novamente" minlength="4"
+                required />
+
             <label class="check">
                 <input type="checkbox" id="aceiteMarketing" checked />
-                <span>Aceito receber novidades e promoções do camping por e-mail/WhatsApp.</span>
+                <span>Aceito receber novidades e promoções do Camping e Pousada Carrion por e-mail / WhatsApp.</span>
             </label>
 
-            <button type="submit" class="btn-pagar">Ir para o Pagamento (24h)</button>
+            <button type="submit" class="btn-pagar">Ir para o Pagamento</button>
         </form>
 
         <form id="formLogin" style="display:none;" onsubmit="fazerLoginCadastro(event)">
             <label>E-mail cadastrado</label>
-            <input type="email" id="emailLogin" placeholder="marcos@gmail.com" required />
+            <input type="email" id="emailLogin" placeholder="seuemail@gmail.com" required />
 
             <label>Senha</label>
             <input type="password" id="senhaLogin" placeholder="Sua senha" required />
 
-            <button type="submit" class="btn-login">Verificar Pagamento e Liberar IP</button>
+            <button type="submit" class="btn-login">Verificar Passe e Conectar</button>
         </form>
-
-        <div class="dev-box">
-            <div class="dev-title">Simulação de Rede (Opcional)</div>
-            <label>Forçar IP (deixe vazio para usar o IP real)</label>
-            <input type="text" id="ipTeste" placeholder="Ex.: 10.20.4.15 (opcional)" />
-            <div id="saida" class="box-status">Aguardando ação...</div>
-        </div>
     </div>
 
     <script>
         let modoLogin = false;
 
-        function logTela(obj) {
-            document.getElementById("saida").textContent =
-                typeof obj === "string" ? obj : JSON.stringify(obj, null, 2);
+        function mostrarAlerta(msg, permitirRenovar = false) {
+            const box = document.getElementById("alertaErro");
+            const boxRenovar = document.getElementById("boxRenovarPasse");
+            if (!msg) {
+                box.style.display = "none";
+                box.textContent = "";
+                boxRenovar.style.display = "none";
+                return;
+            }
+            box.style.display = "block";
+            box.textContent = msg;
+            boxRenovar.style.display = permitirRenovar ? "block" : "none";
         }
 
         function alternarModo() {
             modoLogin = !modoLogin;
+            mostrarAlerta("");
             document.getElementById("formPedido").style.display = modoLogin ? "none" : "block";
             document.getElementById("formLogin").style.display = modoLogin ? "block" : "none";
             document.querySelector(".btn-ja-tenho").textContent = modoLogin
@@ -73,26 +90,24 @@
                 : "Já tenho cadastro (verificar passe de 24h)";
         }
 
-        function obterIpForcado() {
-            const inputIp = document.getElementById("ipTeste");
-            const digitado = inputIp ? inputIp.value.trim() : "";
-            if (digitado) return digitado;
-
-            const params = new URLSearchParams(window.location.search);
-            const daQuery = (params.get("ip") || "").trim();
-            if (daQuery && !daQuery.startsWith("$(")) {
-                return daQuery;
-            }
-            return "";
-        }
-
         async function criarPedido(e) {
             e.preventDefault();
+            mostrarAlerta("");
+
+            const senha = document.getElementById("senhaCadastro").value;
+            const confirmarSenha = document.getElementById("confirmarSenhaCadastro").value;
+
+            if (senha !== confirmarSenha) {
+                mostrarAlerta("As senhas não coincidem. Verifique e tente novamente.");
+                document.getElementById("confirmarSenhaCadastro").focus();
+                return;
+            }
+
             const btnSubmit = e.target.querySelector('button[type="submit"]');
             const textoOriginal = btnSubmit ? btnSubmit.textContent : "";
             if (btnSubmit) {
                 btnSubmit.disabled = true;
-                btnSubmit.textContent = "Verificando passe / gerando Pix...";
+                btnSubmit.textContent = "Verificando...";
             }
 
             try {
@@ -100,15 +115,11 @@
                     nome: document.getElementById("nome").value.trim(),
                     email: document.getElementById("email").value.trim(),
                     telefone: document.getElementById("telefone").value.trim(),
-                    senha: document.getElementById("senhaCadastro").value,
+                    senha,
+                    confirmar_senha: confirmarSenha,
                     aceite_marketing: document.getElementById("aceiteMarketing").checked,
                     origem_login: "formulario"
                 };
-
-                const ipForcado = obterIpForcado();
-                if (ipForcado) {
-                    payload.ip_teste = ipForcado;
-                }
 
                 const resp = await fetch("/api/criar-pedido", {
                     method: "POST",
@@ -118,15 +129,15 @@
                 const data = await resp.json();
 
                 if (!resp.ok || !data.ok) {
-                    logTela(data);
+                    mostrarAlerta(data.erro || data.mensagem || "Não foi possível processar seu pedido.");
                     return;
                 }
 
                 if (data.ja_ativo) {
                     sessionStorage.setItem("acessoLiberado", JSON.stringify({
                         ip_liberado: data.ip,
-                        timeout_mikrotik: data.timeout_mikrotik || (data.segundos_restantes ? `${data.segundos_restantes}s` : "1d"),
                         expira_em: data.expira_em,
+                        horas_restantes: data.horas_restantes,
                         mensagem: data.mensagem || "Você já possui um passe de 24h ativo!"
                     }));
                     window.location.href = "/liberado.html";
@@ -135,8 +146,8 @@
 
                 sessionStorage.setItem("pedidoAtual", JSON.stringify(data));
                 window.location.href = "/pagamento.html";
-            } catch (err) {
-                logTela("Erro ao processar solicitação: " + err.message);
+            } catch {
+                mostrarAlerta("Falha de conexão com o servidor. Tente novamente.");
             } finally {
                 if (btnSubmit) {
                     btnSubmit.disabled = false;
@@ -147,30 +158,97 @@
 
         async function fazerLoginCadastro(e) {
             e.preventDefault();
-            const payload = {
-                email: document.getElementById("emailLogin").value.trim(),
-                senha: document.getElementById("senhaLogin").value
-            };
-
-            const ipForcado = obterIpForcado();
-            if (ipForcado) {
-                payload.ip_teste = ipForcado;
+            mostrarAlerta("");
+            const btnSubmit = e.target.querySelector('button[type="submit"]');
+            const textoOriginal = btnSubmit ? btnSubmit.textContent : "";
+            if (btnSubmit) {
+                btnSubmit.disabled = true;
+                btnSubmit.textContent = "Verificando...";
             }
 
-            const resp = await fetch("/api/login-cadastro", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(payload)
-            });
-            const data = await resp.json();
+            try {
+                const payload = {
+                    email: document.getElementById("emailLogin").value.trim(),
+                    senha: document.getElementById("senhaLogin").value
+                };
 
-            if (resp.ok && data.ok) {
-                sessionStorage.setItem("acessoLiberado", JSON.stringify(data));
-                window.location.href = "/liberado.html";
+                const resp = await fetch("/api/login-cadastro", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(payload)
+                });
+                const data = await resp.json();
+
+                if (resp.ok && data.ok) {
+                    sessionStorage.setItem("acessoLiberado", JSON.stringify(data));
+                    window.location.href = "/liberado.html";
+                    return;
+                }
+
+                mostrarAlerta(
+                    data.mensagem || data.erro || "E-mail ou senha inválidos.",
+                    Boolean(data.pode_renovar)
+                );
+            } catch {
+                mostrarAlerta("Falha de conexão com o servidor. Tente novamente.");
+            } finally {
+                if (btnSubmit) {
+                    btnSubmit.disabled = false;
+                    btnSubmit.textContent = textoOriginal;
+                }
+            }
+        }
+
+        async function gerarNovoPagamentoLogin() {
+            const email = document.getElementById("emailLogin").value.trim();
+            const senha = document.getElementById("senhaLogin").value;
+
+            if (!email || !senha) {
+                mostrarAlerta("Informe seu e-mail e senha para gerar o pagamento.");
                 return;
             }
 
-            logTela(data);
+            const btn = document.getElementById("btnGerarNovoPagamento");
+            const textoOriginal = btn ? btn.textContent : "";
+            if (btn) {
+                btn.disabled = true;
+                btn.textContent = "Gerando pagamento...";
+            }
+
+            try {
+                const resp = await fetch("/api/renovar-passe", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ email, senha })
+                });
+                const data = await resp.json();
+
+                if (!resp.ok || !data.ok) {
+                    mostrarAlerta(data.erro || data.mensagem || "Não foi possível gerar o pagamento.");
+                    return;
+                }
+
+                if (data.ja_ativo) {
+                    sessionStorage.setItem("acessoLiberado", JSON.stringify({
+                        ip_liberado: data.ip,
+                        expira_em: data.expira_em,
+                        horas_restantes: data.horas_restantes,
+                        mensagem: data.mensagem || "Você já possui um passe de 24h ativo!"
+                    }));
+                    window.location.href = "/liberado.html";
+                    return;
+                }
+
+                sessionStorage.setItem("pedidoAtual", JSON.stringify(data));
+                window.location.href = "/pagamento.html";
+            } catch {
+                mostrarAlerta("Falha de conexão com o servidor. Tente novamente.");
+            } finally {
+                if (btn) {
+                    btn.disabled = false;
+                    btn.textContent = textoOriginal;
+                }
+            }
         }
     </script>
 </body>

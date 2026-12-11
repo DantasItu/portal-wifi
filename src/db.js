@@ -32,7 +32,6 @@ db.exec(`
   );
 `);
 
-// Garante colunas novas mesmo se o banco já existia antes
 function garantirColuna(tabela, coluna, definicao) {
   const cols = db.prepare(`PRAGMA table_info(${tabela})`).all();
   if (!cols.some((c) => c.name === coluna)) {

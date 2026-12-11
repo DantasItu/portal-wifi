@@ -1,16 +1,16 @@
 const { RouterOSAPI } = require("node-routeros");
 
-const MOCK = process.env.MIKROTIK_MOCK === "true";
-const LISTA_TEMP = process.env.LISTA_LOGIN_TEMP || "login-temp";
-const LISTA_24H = process.env.LISTA_LIBERADO_24H || "liberado-24h";
+const MOCK = String(process.env.MIKROTIK_MOCK || "").trim() === "true";
+const LISTA_TEMP = String(process.env.LISTA_LOGIN_TEMP || "login-temp").trim();
+const LISTA_24H = String(process.env.LISTA_LIBERADO_24H || "liberado-24h").trim();
 
 async function executarComandoRouterOS(fn) {
   if (MOCK) return null;
 
   const conn = new RouterOSAPI({
-    host: process.env.MIKROTIK_HOST,
-    user: process.env.MIKROTIK_USER,
-    password: process.env.MIKROTIK_PASSWORD,
+    host: String(process.env.MIKROTIK_HOST || "").trim(),
+    user: String(process.env.MIKROTIK_USER || "").trim(),
+    password: String(process.env.MIKROTIK_PASSWORD || ""),
     port: Number(process.env.MIKROTIK_PORT || 8728),
     timeout: 5,
   });

@@ -12,7 +12,7 @@
     <div class="card">
         <span class="badge-ok">ACESSO LIBERADO</span>
         <h1>Internet 24h Ativa!</h1>
-        <p class="sub">Seu IP foi liberado na rede do camping. Você já pode navegar normalmente.</p>
+        <p class="sub">Seu dispositivo já está conectado à rede do camping. Boa navegação!</p>
 
         <div id="detalhesAcesso" class="info-resumo">Carregando informações do acesso...</div>
 
@@ -25,15 +25,23 @@
         const raw = sessionStorage.getItem("acessoLiberado");
         const info = raw ? JSON.parse(raw) : null;
 
+        function formatarDataLocal(utcStr) {
+            if (!utcStr) return "";
+            const iso = String(utcStr).trim().replace(" ", "T");
+            const dt = new Date(iso.endsWith("Z") ? iso : `${iso}Z`);
+            if (Number.isNaN(dt.getTime())) return utcStr;
+            return dt.toLocaleString("pt-BR");
+        }
+
         if (!info) {
             document.getElementById("detalhesAcesso").textContent =
-                "Acesso liberado na lista de 24h.";
+                "Seu passe de 24 horas está ativo.";
         } else {
+            const validade = info.expira_em ? formatarDataLocal(info.expira_em) : "";
             document.getElementById("detalhesAcesso").innerHTML =
-                `<strong>IP liberado:</strong> ${info.ip_liberado || "-"}<br>` +
-                `<strong>Timeout MikroTik:</strong> ${info.timeout_mikrotik || "1d"}<br>` +
-                (info.expira_em ? `<strong>Expira em (UTC):</strong> ${info.expira_em}<br>` : "") +
-                `<strong>Status:</strong> ${info.mensagem || "Liberado"}`;
+                `<strong>Dispositivo liberado:</strong> ${info.ip_liberado || "-"}<br>` +
+                (validade ? `<strong>Válido até:</strong> ${validade}<br>` : "") +
+                `<strong>Status:</strong> ${info.mensagem || "Acesso liberado por 24h"}`;
         }
     </script>
 </body>
